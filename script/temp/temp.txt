@@ -3572,3 +3572,20 @@ https://github.com/lsernau/grh-lean/tree/main/grh-compact
 https://github.com/lsernau/grh-lean/blob/main/grh/GUIDE.md
 Levent Alpöge 原始证明说明：
 https://alpo.ge/remark.pdf
+
+
+
+tcpdump -i eth1 -nn -s 0 -w iec104.pcap 'host 192.168.1.36 and tcp port 2404'
+
+0000   00 03 7f 09 0b ad 66 e9 59 09 db 00 08 00 45 00 
+0010   00 48 07 32 40 00 40 06 af e1 c0 a8 01 28 c0 a8 
+0020   01 24 b6 f1 09 64 c3 5a ad f9 03 3e 9e c1 80 18 
+0030   07 e2 83 d7 00 00 01 01 08 0a 00 04 66 f3 01 a5 
+0040   a3 b1 68 12 2c 00 7e 08 32 01 06 00 01 00 02 62  00 00 00 16 44 00                               
+
+
+0000   66 e9 59 09 db 00 00 03 7f 09 0b ad 08 00 45 00
+0010   00 48 f7 9d 40 00 40 06 bf 75 c0 a8 01 24 c0 a8
+0020   01 28 09 64 b6 f1 03 3e 9e d5 c3 5a ae 13 80 18
+0030   03 89 76 ab 00 00 01 01 08 0a 01 a5 a5 54 00 04
+0040   67 66 68 12 80 08 2e 00 32 01 07 00 01 00 02 62 00 00 00 16 44 00                              
