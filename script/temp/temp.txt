@@ -3589,3 +3589,14 @@ tcpdump -i eth1 -nn -s 0 -w iec104.pcap 'host 192.168.1.36 and tcp port 2404'
 0020   01 28 09 64 b6 f1 03 3e 9e d5 c3 5a ae 13 80 18
 0030   03 89 76 ab 00 00 01 01 08 0a 01 a5 a5 54 00 04
 0040   67 66 68 12 80 08 2e 00 32 01 07 00 01 00 02 62 00 00 00 16 44 00                              
+
+route add -host 10.135.179.192  dev usb0
+ping -I usb0 172.16.255.251
+ping -I usb0    
+route add -host 172.16.255.251 dev usb0
+
+ssh -oHostKeyAlgorithms=+ssh-rsa root@10.135.179.192
+
+
+AA FF FF 06 00 05 07 03 29 03 04 29
+AA FF FF 06 00 05 08 03 29 03 04 2A
