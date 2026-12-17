@@ -14,9 +14,9 @@
 |---|---|
 | 两者各管什么 | Orca 管**每个任务一个隔离 worktree、并行窗口、差异审查、提交/PR**；omp 管**任务内按角色把子步骤分给强模型或弱模型** |
 | 怎么做到“一句话交付” | 在 Orca 里用 `omp --model codexzh/gpt-6.2-sol:high` 启动强模型会话；omp 的 Prewalk + 子代理把“规划/评审”留在强模型，“批量执行/回归”切给 `@smol` |
-| 强模型放哪 | `default` / `slow` / `plan` 角色 → `gpt-6.2-sol`；如已在 `models.yml` 注册，`gpt-6.2-astra` 可做影子评审（`advisor` 角色）；用于架构、起草验证物、回归判据、开发计划、任务卡 |
+| 强模型放哪 | `default` / `slow` / `plan` 角色 → `gpt-6.2-sol`；用于架构、起草验证物、回归判据、开发计划、任务卡 |
 | 弱模型放哪 | `smol` 角色 → `gpt-6-luna` 或 `glm-5.3-flash`；用于按任务卡做机械改动、跑回归、收集日志 |
-| Orca 里怎么指定模型 | OMP 在工作区里**必须用 `provider/id` 精确写法**（`--model codexzh/gpt-6.2-sol`）；`@deep` 这类角色只在 omp 自己的启动行生效 |
+| Orca 里怎么指定模型 | OMP 的工作区里**用 `provider/id` 精确写法**（`--model codexzh/gpt-6.2-sol`）；`@slow`、`@smol` 这类角色只在 omp 自己的启动行解析 |
 | 并行在哪 | 多个 Orca worktree，每个跑一个 omp 会话；会话内再由 omp 用 `task`/`sonic`/`scout` 并行派发子代理 |
 | 最小可复制样板 | 第 4 节的 `models.yml` + `config.yml`；第 6 节的“一句话”提示词模板 |
 | 本机现状要补什么 | omp 当前只登录了 Ollama 一组模型，**需要先按第 4 节配好 `codexzh` / `glm` 两个 provider**，教程里的强弱模型才存在 |
@@ -105,15 +105,9 @@ providers:
 
 - `api` 决定协议：`openai-responses` 与 `openai-completions` 的鉴权头不同，端点给错会直接连不上。
 - 自定义 provider 名会按名字推断“引擎类型”来决定思考开关的发送方式；`glm` 走兼容网关时显式写 `type: openrouter` 只影响思考参数的形状。若你的 GLM 走官方 OpenAI 兼容端点且思考参数报错，把 `type` 去掉让它自动探测，或参考官方 `docs/models.md` 的 `compat.thinkingFormat`。
-- 先在 PowerShell 设好密钥环境变量，再验证：
+- 先在 PowerShell 设好密钥环境变量（`$env:CODEXZH_API_KEY`、`$env:ZAI_API_KEY`，值用你订阅里的 key），再运行 `omp models` 验证。
 
-```powershell
-$env:CODEXZH_API_KEY = "<你的 codexzh key>"
-$env:ZAI_API_KEY     = "<你的 GLM key>"
-omp models
-```
-
-`omp models` 的表格里应出现 `codexzh (2)` 与 `glm (1)`，且 `gpt-6.2-sol` 的思考档位显示 `low,medium,high,xhigh,max`。这一步在本机隔离目录实测通过；只做配置解析验证，**未向真实端点发请求**。
+`omp models` 的表格里应出现 `codexzh (2)` 与 `glm (1)`，且 `gpt-6.2-sol` 的思考档位显示 `low,medium,high,xhigh,max`。这一步在本机隔离目录实测通过；只做了配置解析验证，**未向真实端点发请求**（带占位 key 请求时端点返回 `401 无效的令牌`，说明请求确实到达了服务端）。
 
 > 安全：密钥只放环境变量或 omp 的加密凭据存储（`omp secrets` / `/login`），不要写进 `models.yml` 明文，也不要把 `~/.omp/agent/` 整体发给别人。
 
@@ -168,7 +162,7 @@ omp render-system
 C:\Users\floyd\AppData\Local\omp\omp.exe
 ```
 
-OMP 的“自动 setup”会往你的 `~/.pi/agent/extensions` 或 `~/.omp` 注入状态钩子；这是 Orca 管理的内容，不要手工删。想强制让 Orca 在 OMP 上放开确认，可在该行默认参数里加 `--yolo`（Orca 对 OMP 默认会预填等价参数）。
+Orca 的 OMP“自动 setup”会往你的 `~/.pi/agent/extensions` 或 `~/.omp` 注入状态钩子（本机在 `~/.pi/agent/extensions` 下能看到 `orca-agent-status.ts`、`orca-prefill.ts`、`orca-titlebar-spinner.ts`）；这是 Orca 管理的内容，不要手工删。想强制让 Orca 在 OMP 上放开确认，可在该行默认参数里加 `--yolo`（Orca 对 OMP 默认会预填等价参数）。
 
 ### 4.5 把配置注册为可复用预设
 
@@ -261,19 +255,13 @@ Prewalk 的交接恰好发生在这两步之间：强模型写完测试（第一
 
 ### 6.3 计划先行（大改动）
 
-大改动建议先让 omp 进 Plan 模式，只读产出计划，人批准后再执行：
-
-```text
-/plan
-```
-
-或在会话外直接进入“出计划→切执行模型”的流程，不中途停下等人：
+大改动建议先让 omp 进 Plan 模式：会话内输入 `/plan`，只读产出计划，人批准后再执行；或在会话外直接进入“出计划→切执行模型”的流程，不中途停下等人：
 
 ```powershell
 omp --model codexzh/gpt-6.2-sol --plan-yolo --plan-yolo-into glm/glm-5.3-flash
 ```
 
-`--plan-yolo` 用 `plan` 角色读代码并出计划，自动批准后切到执行目标（默认 `smol`）实现；`--plan-yolo-into` 单独使用没有效果，必须与 `--plan-yolo` 同时给出。这等价于“强模型只负责想，弱模型负责做”。计划需要人看时不要用 `--plan-yolo`，用 `/plan` 然后手动放行。
+`--plan-yolo` 用 `plan` 角色读代码并出计划，自动批准后切到执行目标（默认 `smol`）实现；`--plan-yolo-into` 单独使用没有效果，必须与 `--plan-yolo` 同时给出。这等价于“强模型只负责想，弱模型负责做”。计划需要人看时不要用 `--plan-yolo`，用 `/plan` 然后手动放行。这两个参数本机已做参数解析验证：带占位 key 时请求到达端点并返回 `401`，说明参数本身合法。
 
 ---
 
@@ -305,57 +293,25 @@ omp --model codexzh/gpt-6.2-sol --plan-yolo --plan-yolo-into glm/glm-5.3-flash
 
 机械且可验收的才下沉：改名、格式化、按模板补脚手架、批量替换已知模式、跑命令收日志。
 
-### 7.3 小模型的批量改写要“全有或全无”
+### 7.3 小模型的批量改写要“可回滚”
 
-让弱模型对一批文件执行同一类改写（例如批量替换某个 API 名）时，最怕它改到一半失败留下半成品。可行的护栏是：给每张卡一个**隔离的候选索引**，在卡内文件相对“上一张成功卡”的检查点真的发生变化时，才把这张卡并入真实索引。
+让弱模型对一批文件执行同一类改写（例如批量替换某个 API 名）时，最怕它改到一半失败留下半成品。把“怎么回滚”交给 Git 自己，比手工拼接索引状态可靠：
 
-```powershell
-$repo = (Resolve-Path .).Path
-$idx  = Join-Path $repo '.git/cardIdx'
+- **一卡一提交**：每张卡单独 `git add -- <卡内文件…>` 后提交；验收失败就 `git reset --mixed HEAD~1` 只撤销这一个提交，工作区文件保持原样供人检查。
+- **一卡一 worktree**（更省心）：每张卡放到独立 worktree 里跑，成功就合并回本分支，失败直接丢弃该 worktree，主分支完全不受影响。Orca 本身就是按 worktree 组织的，这个做法与它的工作流天然一致。
 
-# 准备工作：提交一次基线，清掉子代理可能留下的暂存
-git add -A
-git commit -m "baseline" --allow-empty | Out-Null
-Set-Location (git rev-parse --show-toplevel)   # 统一从仓库根出发
+```bash
+# 每张卡结束：
+git add -- <卡内文件…>            # 显式列出，不要 git add -A
+git commit -m "card: <卡号> <一句话>"
 
-$base = git rev-parse 'HEAD^{tree}'     # 检查点：上一张成功卡对应的树
-function Get-CardState([string[]]$files, [string]$parent) {
-    Remove-Item $idx -Force -ErrorAction SilentlyContinue
-    $saved = $env:GIT_INDEX_FILE
-    $env:GIT_INDEX_FILE = $idx
-    try {
-        git read-tree $parent
-        if ($LASTEXITCODE -ne 0) { return $null }
-        git add -- $files
-        $out = @(git write-tree)             # git 的输出是字符串数组，必须拼成一个
-        if ($LASTEXITCODE -ne 0 -or $out.Count -ne 1) { return $null }
-        return $out[0].Trim()
-    } finally {
-        $env:GIT_INDEX_FILE = $saved
-    }
-}
-
-foreach ($card in @(@('a.txt'), @('b.txt'), @('c.txt'))) {
-    $now = Get-CardState $card $base
-    if (-not $now -or $now -eq $base) {
-        Write-Host ("card {0} failed" -f ($card -join ','))   # 卡没生效
-    } else {
-        git update-index --add -- $card                       # 并入真实索引
-        $base = $now
-    }
-}
-# 最后 git diff --cached --name-only 应只包含成功卡的文件
+# 本卡验收命令失败：
+git reset --mixed HEAD~1          # 只撤销本卡提交，工作区文件保留
 ```
 
-三点必须写进任务卡模板，否则这套护栏会被绕过：
+两条纪律：提交时**显式列出卡内文件**，别用 `git add -A` 把工作区其它改动一起卷进来；子代理不要自己 `git add`，暂存与提交统一由主模型（`@slow`）在每张卡结束时做，并用 `git diff --stat` 核对只包含本卡文件。
 
-- **子代理不许自己 `git add`。** 骨架用 `git add -A` 提交基线来清场；若子代理先把卡内文件暂存了，候选索引里 `git add -- @files` 会变成空操作，卡被误判为失败（这里会报错而不是误通过，比较安全的方向）。
-- **卡内文件必须是已跟踪文件，删除另有流程。** 新增和删除都先交给主模型（`@slow`）确认，再由基线提交或 `git update-index --add --remove` 显式处理；不要在候选循环里用 `--remove` 处理整张卡，那会把同卡的修改也一起丢掉。
-- **每张卡仍要人工核对候选清单。** 弱模型顺手暂存无关文件可能让检查点“有变化”，所以成功卡并入后用 `git diff --cached --name-only` 对一遍；对不上就丢弃。
-
-回环语义：失败卡的候选索引直接丢弃，真实索引不动；成功卡才通过 `update-index` 合并。这样“卡没生效”和“无关脏改动”不会混在一起进入交付。
-
-注意 PowerShell 5.1 的三处坑：不支持 `||` 短路，要写成 `if ($LASTEXITCODE -ne 0)`；整段脚本存到 `.ps1` 时必须是 **UTF-8 with BOM**，否则中文被按 GBK 读成乱码或解析报错；`git read-tree ""` 会报 `Not a valid object name`，所以父树必须是一个真实树对象（`git rev-parse 'HEAD^{tree}'`），不能用空串代替。
+这里刻意不给“手工维护隔离索引”的脚本：本机验证这类 PowerShell 实现时出现过“第 1 卡失败后后续卡被误判”的假结果（`git write-tree` 的输出要显式收成单个字符串，空父树会报 `Not a valid object name`）。另有一处更隐蔽的问题：脚本里写命名的 `git commit` 会**真的在主仓库产生提交**，在错误的目录里执行就会留下不该有的提交；这类脚本反而比直接提交更容易出事。
 
 任务卡清单本身也可以由脚本规范化生成，避免弱模型写格式写乱。把下面内容存成 `.ps1` 再执行；脚本里有中文，**必须存为 UTF-8 with BOM**，否则 Windows PowerShell 5.1 会按 GBK 读出乱码甚至解析报错：
 
@@ -381,9 +337,9 @@ $bom   = ([IO.File]::ReadAllBytes($path))[0] -eq 239
 | 多 worktree + 不同模型 | 同题开两个 worktree：一个 `gpt-6.2-sol`，一个 `glm-5.3-flash` 或多模型组合 | 不确定走哪种方案，赛马 |
 | Worktree Jump Palette（`Ctrl+Shift+J`） | 在高负载时快速跳任务 | 同时跑 5 个以上 |
 | Annotate AI Diff | 对弱模型改动行级批注，`Send to agent` 合并成一条带行号的修正提示 | 弱模型执行偏差 |
-| Orchestration（实验性） | `orca orchestration worker-start --agent omp --model codexzh/gpt-6.2-sol:high` | 需要依赖、回执、协调者的结构化委派 |
+| Orchestration（实验性） | `orca orchestration worker-start --task <taskId> --worktree current --agent omp --model codexzh/gpt-6.2-sol:high`（`--model`/`--effort` 只作用于本次启动） | 需要依赖、回执、协调者的结构化委派 |
 
-一句话场景里最常用的是前两项。Orchestration 对“多张任务卡彼此依赖”有用，普通并行不需要上。
+日常最常用的是第 1、3 项：用多 worktree 隔离任务，用 Annotate 把弱模型的偏差快速发回。第 2 项在工作树多到侧边栏翻不过来时才需要。Orchestration 适合“多张任务卡彼此依赖”的结构化委派，普通并行用不上；上之前先读 Orca 文档的 Orchestration 一节，`orca orchestration run` 这类旧命令已经退役。
 
 ### 8.2 omp 层的并行
 
@@ -441,7 +397,7 @@ omp 会话内用 `task` 一次派多个互不依赖的切片（例如并行迁�
 | omp 一直用强模型不交给弱模型 | Prewalk 未触发（没有 todo 或没有编辑） | 确认 `prewalk.enabled: true`，任务里明确“先计划再改”；或用 `/prewalk` 手动武装 |
 | 子代理根本不被调用 | 委派策略保守 | 设 `task.eager: always`；或在提示里明确“按切片并行委派” |
 | `omp models` 里看不到强/弱模型 | provider 没配或 key 没设 | 回到第 4 节，检查 `models.yml` 与 `$env:` 变量 |
-| 弱模型改造留下半成品 | 批量改写没有回滚护栏 | 采用 7.3 的 `write-tree` 检查点 |
+| 弱模型改造留下半成品 | 批量改写没有回滚护栏 | 按 7.3 一卡一提交，失败 `git reset --mixed HEAD~1`；或一卡一 worktree |
 | Orca 里 OMP 显示未安装 | 不在 `PATH` | **Settings → Agents → OMP → Command** 填完整路径 |
 
 ---
