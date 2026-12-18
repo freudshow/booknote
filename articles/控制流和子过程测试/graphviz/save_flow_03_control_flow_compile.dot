@@ -1,0 +1,79 @@
+digraph SaveFlowControlFlowCompile {
+    graph [
+        label="子过程 3：控制流编译管线 (ControlFlowCompilationService.CompileAll / Compile, Stage 0–11)"
+        labelloc=t
+        fontsize=16
+        fontname="Microsoft YaHei"
+        rankdir=TB
+        splines=true
+        nodesep=0.50
+        ranksep=0.42
+        bgcolor="white"
+    ];
+    node [
+        fontname="Microsoft YaHei"
+        fontsize=10
+        shape=box
+        style="rounded,filled"
+        fillcolor="#F5F7FA"
+        color="#607D8B"
+        margin="0.14,0.08"
+    ];
+    edge [
+        fontname="Microsoft YaHei"
+        fontsize=9
+        color="#455A64"
+    ];
+
+    start [label="CompileAll(tasks, options)\nBuildOwnership 构建全局元件归属索引，逐任务调用 Compile", shape=ellipse, fillcolor="#E3F2FD", color="#1565C0"];
+
+    st0 [label="Stage 0: SourceContext.Mode 入口门控", shape=diamond, fillcolor="#FFF8E1", color="#F57F17"];
+    st0_rt [label="RuntimeProjection / EditableRuntimeProjection\n-> RuntimeJumpProjection.CompileRuntime(task)", fillcolor="#E8F5E9", color="#2E7D32"];
+    st0_unk [label="报 CFGJ00 错误并终止", shape=ellipse, fillcolor="#FFEBEE", color="#C62828"];
+
+    st1 [label="Stage 1: GraphNormalizationService.NormalizeInternal\n检查负/重复 ID、缺失端口(CFG005)、半连接(CFG004)、类型/扇出\n边分类为 Control 边与 Data 边 (CFG001–CFG015)"];
+    st1_err [label="Graph == null 或 HasErrors?", shape=diamond, fillcolor="#FFF8E1", color="#F57F17"];
+
+    st2 [label="Stage 2: CompatibilityControlFlowExtractor.Extract\n融合提取物理分支连线、ControlFlowInfo 与历史 DTO (物理连线优先)"];
+    st3 [label="Stage 3: RestorePhysicalBoundaries + ResolveEditorJumps\n恢复 WHILE/SWITCH 物理边界并记录原 [JoinNextID, ExitNextID]\n解析编辑器 JUMP 唯一双向控制输出 (CFGJ01)"];
+    st4 [label="Stage 4: ValidateControlDescriptors + ValidateControlExpressions\n校验 IF/SWITCH/WHILE/FOR 分支完备性与表达式语法"];
+    st4_err [label="HasErrors?", shape=diamond, fillcolor="#FFF8E1", color="#F57F17"];
+
+    st5 [label="Stage 5: StructuredRegionBuilder.Build (GraphAnalysis)\n不动点计算支配集/后支配集，识别结构化区域，分配负值虚拟汇合锚点 (<= -2)", fillcolor="#EDE7F6", color="#4527A0"];
+    st6 [label="Stage 6: AbruptControlTransferResolver.Resolve\n为 BREAK 绑定最内层可中断区域退出锚点；为 CONTINUE 绑定循环回边", fillcolor="#EDE7F6", color="#4527A0"];
+    st7 [label="Stage 7: ExplicitJoinResolver.Resolve\n校验显式 JOIN 汇合合法性并计算 ContinuationNextID", fillcolor="#EDE7F6", color="#4527A0"];
+    st7_err [label="HasErrors?", shape=diamond, fillcolor="#FFF8E1", color="#F57F17"];
+
+    st8 [label="Stage 8: ExecutionLinearizer.Linearize + StableDataScheduler\n按区域递归发射线性序列；数据拓扑排序 + CompilationSourceOrder 决胜\n将虚拟汇合负锚点回填为真实入口 ID -> 生成 ControlFlowMutationPlan", fillcolor="#D1C4E9", color="#311B92"];
+    st8_err [label="HasErrors?", shape=diamond, fillcolor="#FFF8E1", color="#F57F17"];
+
+    st9 [label="Stage 9: ValidatePlan + CFG073 边界核验\n核验每元件恰好发射一次、目标落在本任务内、数据先于消费者\n核验 Stage 3 原 Join/Exit 入口与新计划精确一致 (否则报 CFG073)", fillcolor="#EDE7F6", color="#4527A0"];
+
+    st10_11 [label="保存事务后续阶段 (TransactionalConfigSaveService):\n• Stage 10: RealtimeStorageOrderValidator.Validate (SAVEORDER001)\n• Stage 11: ControlFlowPlanApplier.Apply (原地重排并写入 NextID/ControlFlowInfo/历史镜像)", fillcolor="#E8F5E9", color="#2E7D32"];
+
+    fail [label="返回 ControlFlowCompilationResult(null, diagnostics)", shape=ellipse, fillcolor="#FFEBEE", color="#C62828"];
+
+    start -> st0;
+    st0 -> st0_rt [label="RuntimeProjection /\nEditableRuntimeProjection"];
+    st0 -> st0_unk [label="Unknown"];
+    st0 -> st1 [label="CompleteEditorGraph"];
+
+    st1 -> st1_err;
+    st1_err -> fail [label="是"];
+    st1_err -> st2 [label="否"];
+
+    st2 -> st3 -> st4 -> st4_err;
+    st4_err -> fail [label="是"];
+    st4_err -> st5 [label="否"];
+
+    st5 -> st6 -> st7 -> st7_err;
+    st7_err -> fail [label="是"];
+    st7_err -> st8 [label="否"];
+
+    st8 -> st8_err;
+    st8_err -> fail [label="是"];
+    st8_err -> st9 [label="否"];
+
+    st9 -> fail [label="HasErrors"];
+    st9 -> st10_11 [label="Plan 有效"];
+}

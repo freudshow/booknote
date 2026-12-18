@@ -1,0 +1,96 @@
+digraph SaveFlowUiPreflight {
+    graph [
+        label="子过程 1：UI 保存入口与保存前预检流程\n(VisualEditorView.SaveButton_Click -> VisualEditorViewModel.SaveToFile)"
+        labelloc=t
+        fontsize=16
+        fontname="Microsoft YaHei"
+        rankdir=TB
+        splines=true
+        nodesep=0.50
+        ranksep=0.48
+        bgcolor="white"
+    ];
+    node [
+        fontname="Microsoft YaHei"
+        fontsize=10
+        shape=box
+        style="rounded,filled"
+        fillcolor="#F5F7FA"
+        color="#607D8B"
+        margin="0.14,0.08"
+    ];
+    edge [
+        fontname="Microsoft YaHei"
+        fontsize=9
+        color="#455A64"
+    ];
+
+    entry [label="SaveButton_Click(sender, e)", shape=ellipse, fillcolor="#E3F2FD", color="#1565C0"];
+    is_draft_or_empty [label="IsRawDraftRecovery 或\nstring.IsNullOrWhiteSpace(g_linkFilename)?", shape=diamond, fillcolor="#FFF8E1", color="#F57F17"];
+    save_as [label="SaveAs_Click: 弹出 SaveFileDialog", fillcolor="#E3F2FD", color="#1565C0"];
+    save_to_file [label="SaveToFile(filePath)", fillcolor="#BBDEFB", color="#0D47A1"];
+
+    rec_prot [label="IsRecoverySaveProtected(filePath)?", shape=diamond, fillcolor="#FFF8E1", color="#F57F17"];
+    has_ambig [label="HasAmbiguousJumps?", shape=diamond, fillcolor="#FFF8E1", color="#F57F17"];
+    file_exists [label="File.Exists(filePath)?", shape=diamond, fillcolor="#FFF8E1", color="#F57F17"];
+    confirm_overwrite [label="弹窗确认覆盖旧 JUMP?\n(MessageBox Yes/No)", shape=diamond, fillcolor="#FFF8E1", color="#F57F17"];
+    choose_repair [label="弹窗“旧 JUMP 另存为新文件”:\n是(repairAsNew) / 否(保留运行语义) / 取消", shape=diamond, fillcolor="#FFF8E1", color="#F57F17"];
+
+    draft_backup [label="生成 RawDraftBackup (含 ConfigJson / TaskSourceContexts / Texts)\nRawDraftBackupService.WriteVerified(draftPath, draft)\nnew VisualEditorViewModel().RestoreRawDraft(draftPath) 探针\n更新 LastRawDraftPath", fillcolor="#E1F5FE", color="#0277BD"];
+
+    can_edit_check [label="!CanEditGraph ||\n(HasAmbiguousJumps && !repairAsNew)?", shape=diamond, fillcolor="#FFF8E1", color="#F57F17"];
+    runtime_fast_save [label="CreateSaveCandidateWithTextDescriptions()\n调用 TransactionalConfigSaveService.Save(...)\n失败则按 SAVEORDER001/编译错误 弹窗\n成功则 CompleteEditorSave 并返回", fillcolor="#EDE7F6", color="#4527A0"];
+    fast_done [label="快速路径结束\n(成功或弹窗报错返回)", shape=ellipse, fillcolor="#E8F5E9", color="#2E7D32"];
+
+    create_cand [label="saveCandidate = CreateSaveCandidateWithTextDescriptions()\n若 repairAsNew: 重置 EditableRuntimeProjection 为 CompleteEditorGraph\nsavedTemporaryId = AssignUngroupedSaveId(saveCandidate)", fillcolor="#E3F2FD", color="#1565C0"];
+
+    v1 [label="ValidateTaskElementCountLimit(saveCandidate)\n检查每任务元件数 <= MaxElementsPerTask", shape=diamond, fillcolor="#FFF8E1", color="#F57F17"];
+    v2 [label="ValidateElementSaveValidators(saveCandidate)\n遍历 IElementSaveValidator.ValidateForSave()\n+ ElementCompareExtreme 输入类型与任务周期", shape=diamond, fillcolor="#FFF8E1", color="#F57F17"];
+    v3 [label="ValidateWhileParametersForSave(saveCandidate)\nConditionYX 模式加载 LtuDevLibPath 快照\n调用 WhileParameterValidationService.TryValidate", shape=diamond, fillcolor="#FFF8E1", color="#F57F17"];
+    v4 [label="ValidateIfBranchIsolation(saveCandidate)\nBranchIsolationService.ValidateIfBranchIsolation", shape=diamond, fillcolor="#FFF8E1", color="#F57F17"];
+    v5 [label="ValidateTaskConnectivity(saveCandidate)\nTaskConnectivityValidator.Validate\n(失败且含伪元件时追加 CompileAll 结构诊断)", shape=diamond, fillcolor="#FFF8E1", color="#F57F17"];
+    v6 [label="GetSingleItemExtremeSaveConfirmations(saveCandidate)\n若 MAX/MIN RealDbItems.Count == 1 则逐一弹窗确认", shape=diamond, fillcolor="#FFF8E1", color="#F57F17"];
+
+    call_tx [label="进入 TransactionalConfigSaveService.Save(\nfilePath, saveCandidate, saveContext, requireNewFile, CaptureRawDraftTexts())", shape=ellipse, fillcolor="#E8F5E9", color="#2E7D32"];
+    abort [label="弹窗报错并 return (未写入目标文件)", shape=ellipse, fillcolor="#FFEBEE", color="#C62828"];
+
+    entry -> is_draft_or_empty;
+    is_draft_or_empty -> save_as [label="是"];
+    is_draft_or_empty -> save_to_file [label="否"];
+    save_as -> save_to_file [label="DialogResult == true"];
+    save_as -> abort [label="取消"];
+
+    save_to_file -> rec_prot;
+    rec_prot -> abort [label="是 (禁止覆盖)"];
+    rec_prot -> has_ambig [label="否"];
+
+    has_ambig -> file_exists [label="是"];
+    has_ambig -> draft_backup [label="否"];
+    file_exists -> confirm_overwrite [label="是"];
+    file_exists -> choose_repair [label="否 (requireNewFile=true)"];
+    confirm_overwrite -> draft_backup [label="Yes"];
+    confirm_overwrite -> abort [label="No"];
+    choose_repair -> abort [label="Cancel"];
+    choose_repair -> draft_backup [label="Yes(repairAsNew) / No"];
+
+    draft_backup -> abort [label="异常"];
+    draft_backup -> can_edit_check [label="成功"];
+
+    can_edit_check -> runtime_fast_save [label="是"];
+    runtime_fast_save -> fast_done;
+    can_edit_check -> create_cand [label="否"];
+
+    create_cand -> v1;
+    v1 -> abort [label="超限"];
+    v1 -> v2 [label="通过"];
+    v2 -> abort [label="失败"];
+    v2 -> v3 [label="通过"];
+    v3 -> abort [label="失败"];
+    v3 -> v4 [label="通过"];
+    v4 -> abort [label="失败"];
+    v4 -> v5 [label="通过"];
+    v5 -> abort [label="失败"];
+    v5 -> v6 [label="通过"];
+    v6 -> abort [label="用户拒绝"];
+    v6 -> call_tx [label="无确认项或全部确认"];
+}

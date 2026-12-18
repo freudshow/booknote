@@ -1,0 +1,101 @@
+digraph SaveFlowBigPicture {
+    graph [
+        label="微电网可视化配置软件 — 保存全链路总览 (Big Picture)\n从用户点击保存按钮到完成落盘与编辑器状态同步"
+        labelloc=t
+        fontsize=18
+        fontname="Microsoft YaHei"
+        rankdir=TB
+        splines=true
+        nodesep=0.55
+        ranksep=0.55
+        bgcolor="white"
+    ];
+    node [
+        fontname="Microsoft YaHei"
+        fontsize=11
+        shape=box
+        style="rounded,filled"
+        fillcolor="#F5F7FA"
+        color="#607D8B"
+        margin="0.16,0.10"
+    ];
+    edge [
+        fontname="Microsoft YaHei"
+        fontsize=10
+        color="#455A64"
+    ];
+
+    start [label="用户点击保存 / 另存为\n(SaveButton_Click / SaveAs_Click)", shape=ellipse, fillcolor="#E3F2FD", color="#1565C0"];
+
+    subgraph cluster_ui_entry {
+        label="1. UI 入口与路径决策 (VisualEditorView.xaml.cs)";
+        style="rounded,dashed"; color="#1976D2"; bgcolor="#F8FBFF";
+
+        check_path [label="IsRawDraftRecovery 或\ng_linkFilename 为空?", shape=diamond, fillcolor="#FFF8E1", color="#F57F17"];
+        save_dialog [label="SaveFileDialog 选择目标路径\n(SaveAs_Click)"];
+        call_vm [label="调用 _viewModel.SaveToFile(filePath)", fillcolor="#E3F2FD", color="#1565C0"];
+    }
+
+    subgraph cluster_vm_preflight {
+        label="2. ViewModel 保护、草稿备份与 UI 预检 (VisualEditorViewModel.SaveToFile)";
+        style="rounded,dashed"; color="#0288D1"; bgcolor="#F5FAFF";
+
+        recovery_guard [label="IsRecoverySaveProtected(filePath)?\n(草稿恢复禁止覆盖已有文件)", shape=diamond, fillcolor="#FFF8E1", color="#F57F17"];
+        ambiguous_jump [label="HasAmbiguousJumps?\n处理旧 JUMP 覆盖/修复选择", shape=diamond, fillcolor="#FFF8E1", color="#F57F17"];
+        raw_draft [label="RawDraftBackupService.WriteVerified\n写入 %TEMP% 原始草稿并 RestoreRawDraft 探针校验", fillcolor="#E1F5FE", color="#0277BD"];
+        fast_path [label="!CanEditGraph 或\n(HasAmbiguousJumps && !repairAsNew)?", shape=diamond, fillcolor="#FFF8E1", color="#F57F17"];
+        ui_preflight [label="创建隔离副本 CreateSaveCandidateWithTextDescriptions\n依次执行 UI 保存预检:\n• ValidateTaskElementCountLimit\n• ValidateElementSaveValidators\n• ValidateWhileParametersForSave\n• ValidateIfBranchIsolation\n• ValidateTaskConnectivity\n• GetSingleItemExtremeSaveConfirmations (MAX/MIN弹窗)", fillcolor="#E3F2FD", color="#1565C0"];
+    }
+
+    subgraph cluster_tx_save {
+        label="3. 原子事务保存服务 (TransactionalConfigSaveService.Save)";
+        style="rounded,dashed"; color="#4527A0"; bgcolor="#F9F7FD";
+
+        tx_clone_val [label="输入检查 & 克隆与校验:\n• RejectOfflineScripts\n• EditorSnapshotCodec.Capture\n• Clone + VerifyRoundTrip + RepairLegacy\n• RemoveEmptyTasks & 极值/点位/新协议三器件校验", fillcolor="#EDE7F6", color="#4527A0"];
+        tx_compile [label="控制流编译 (Stage 0–9):\nControlFlowCompilationService.CompileAll\n+ Stage 10: RealtimeStorageOrderValidator (SAVEORDER001)", fillcolor="#D1C4E9", color="#311B92"];
+        tx_apply [label="Stage 11: 应用编译计划\n_applier.Apply + VerifyAppliedPairOrder", fillcolor="#EDE7F6", color="#4527A0"];
+        tx_write_tmp [label="写入同目录临时投影:\nRuntimeJumpLowerer.LowerDocument\n嵌入 EditorData (SHA256) -> 写 .tmp 并 Flush(true)", fillcolor="#EDE7F6", color="#4527A0"];
+        tx_readback [label="五重回读校验:\n1. 文本/字节完全一致  2. VerifyEmbeddedDocument\n3. DeserializeRecoveryDocument + VerifyRoundTrip\n4. VerifyPortRoundTrip + ExecutionSignature\n5. RuntimeProjection.CompileRuntime", fillcolor="#EDE7F6", color="#4527A0"];
+        tx_commit [label="原子提交主文件:\nFile.Move (新文件) 或 File.Replace (覆盖+删.bak)\n(禁止退化为非原子 File.Copy)", fillcolor="#E8F5E9", color="#2E7D32"];
+    }
+
+    subgraph cluster_post_commit {
+        label="4. 提交后编辑器同步 (VisualEditorViewModel)";
+        style="rounded,dashed"; color="#2E7D32"; bgcolor="#F4FBF5";
+
+        sync_vm [label="更新 _temporaryUngroupedTask.TaskId\n同步 SourceContext / RebuildGroupContainers\nCommitSavedCompilation (按 ID 原地合并 NextID 与控制流)\n同步 TextDesc 与 CompleteEditorSave", fillcolor="#E8F5E9", color="#2E7D32"];
+    }
+
+    abort_err [label="弹窗提示失败原因 / 诊断码\n主配置文件未被修改，结束", shape=ellipse, fillcolor="#FFEBEE", color="#C62828"];
+    done_ok [label="弹窗“保存成功”\n(若有保留/备份清理告警则额外提示)", shape=ellipse, fillcolor="#C8E6C9", color="#1B5E20"];
+
+    start -> check_path;
+    check_path -> save_dialog [label="是"];
+    check_path -> call_vm [label="否"];
+    save_dialog -> call_vm [label="用户确认路径"];
+    save_dialog -> abort_err [label="取消"];
+
+    call_vm -> recovery_guard;
+    recovery_guard -> abort_err [label="是 (拦截覆盖)"];
+    recovery_guard -> ambiguous_jump [label="否"];
+    ambiguous_jump -> abort_err [label="用户取消"];
+    ambiguous_jump -> raw_draft [label="继续"];
+    raw_draft -> abort_err [label="备份/探针失败"];
+    raw_draft -> fast_path [label="成功"];
+
+    fast_path -> tx_clone_val [label="是 (直接走运行时投影保存)"];
+    fast_path -> ui_preflight [label="否 (完整编辑图)"];
+    ui_preflight -> abort_err [label="任一预检失败或用户取消"];
+    ui_preflight -> tx_clone_val [label="全部通过"];
+
+    tx_clone_val:e -> abort_err [label="校验失败"];
+    tx_clone_val -> tx_compile [label="通过"];
+    tx_compile:e -> abort_err [label="编译错误 /\nSAVEORDER001"];
+    tx_compile -> tx_apply [label="全部任务成功"];
+    tx_apply -> tx_write_tmp -> tx_readback;
+    tx_readback:e -> abort_err [label="回读任一核验失败\n(清理 .tmp)"];
+    tx_readback -> tx_commit [label="五重核验全部通过"];
+    tx_commit -> abort_err [label="I/O 提交异常 (清理 .tmp)"];
+    tx_commit -> sync_vm [label="Success = true"];
+    sync_vm -> done_ok;
+}

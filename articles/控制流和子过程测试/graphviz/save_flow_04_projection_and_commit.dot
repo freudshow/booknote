@@ -1,0 +1,73 @@
+digraph SaveFlowProjectionAndCommit {
+    graph [
+        label="子过程 4：运行时投影写出、五重回读与提交后编辑器同步\n(RuntimeJumpLowerer -> CommitSavedCompilation -> CompleteEditorSave)"
+        labelloc=t
+        fontsize=16
+        fontname="Microsoft YaHei"
+        rankdir=TB
+        splines=polyline
+        nodesep=0.4
+        ranksep=0.45
+        bgcolor="white"
+    ];
+    node [
+        fontname="Microsoft YaHei"
+        fontsize=10
+        shape=box
+        style="rounded,filled"
+        fillcolor="#F5F7FA"
+        color="#607D8B"
+        margin="0.14,0.08"
+    ];
+    edge [
+        fontname="Microsoft YaHei"
+        fontsize=9
+        color="#455A64"
+    ];
+
+    start [label="已应用编译计划的 clone + snapshot", shape=ellipse, fillcolor="#E3F2FD", color="#1565C0"];
+
+    subgraph cluster_lower {
+        label="A. 运行时投影降级与快照封装";
+        style="rounded,dashed"; color="#4527A0"; bgcolor="#F9F7FD";
+
+        lower_doc [label="RuntimeJumpLowerer.LowerDocument(clone, plans)\n• 前置断言：OrderedElementIds 与 task.Elements 顺序一致\n• 将 BREAK / CONTINUE / JOIN / JUMP 降级为:\n  Type=\"JUMP\", Name, Id, NextID + EditorOriginal(Version=1, Element)\n  并保留原 Inputs/Outputs 与相邻反向记录\n• 运行投影省略元件自身 HelpInfo (保留参数内同名字段)", fillcolor="#EDE7F6", color="#4527A0"];
+        encode_snap [label="RuntimeDocumentDigest.ComputeSha256(document)\ndocument[\"EditorData\"] = codec.Encode(snapshot, sha256, limits)\n写入同目录 .tmp 文件 (UTF-8 无 BOM) 并 Flush(true)", fillcolor="#E1F5FE", color="#0277BD"];
+    }
+
+    subgraph cluster_verify {
+        label="B. 临时文件五重回读核验 (任一失败即中止并删除 .tmp)";
+        style="rounded,dashed"; color="#0288D1"; bgcolor="#F5FAFF";
+
+        v1 [label="1. 字节读取与字符串比对: expectedJson == readBack (Ordinal)"];
+        v2 [label="2. JObject.Load + VerifyEmbeddedDocument(actual) 校验 EditorData 签名"];
+        v3 [label="3. DeserializeRecoveryDocument + VerifyRoundTrip(clone, verification) & 任务数一致"];
+        v4 [label="4. 逐任务 VerifyPortRoundTrip + HasReciprocalPorts + ExecutionSignature 一致"];
+        v5 [label="5. 所有 RuntimeProjection 任务执行 CompileRuntime 语义复核"];
+        v1 -> v2 -> v3 -> v4 -> v5;
+    }
+
+    commit_disk [label="原子提交主文件\n(File.Move 或 File.Replace + 清理 .bak)", fillcolor="#E8F5E9", color="#2E7D32"];
+
+    subgraph cluster_vm_sync {
+        label="C. 提交后 ViewModel 状态同步 (VisualEditorViewModel)";
+        style="rounded,dashed"; color="#2E7D32"; bgcolor="#F4FBF5";
+
+        flag_commit [label="mainCommitted = true\nAfterMainCommitForTesting?.Invoke()"];
+        sync_id [label="若 savedTemporaryId >= 0: 更新 _temporaryUngroupedTask.TaskId\n若 repairAsNew: 同步 CurrentConfig 与各任务 SourceContext\nRebuildGroupContainers()"];
+        commit_comp [label="CommitSavedCompilation(result.SavedConfig):\n• ClearCanvasHistory() 清空撤销/重做栈\n• 按 TaskId 与 Element.Id 匹配，保留原 IElementModel 引用\n• 原地同步 NextID、深拷贝 ControlFlowInfo\n• 同步 IFParaInfo / WhileParaInfo / SwitchParaValue 历史镜像"];
+        sync_text [label="同步各任务 TextDesc = saveCandidate.LogicTasks[i].TextDesc"];
+        complete_save [label="CompleteEditorSave(filePath, result):\n• LastSavedPath = filePath\n• 若 !IsRawDraftRecovery: g_linkFilename = filePath\n• EditorMetadataDirty = false\n• 若有 PreservationWarnings 或 PostCommitWarning 则弹窗告警"];
+    }
+
+    done [label="弹窗“保存成功” (或异常时因 mainCommitted=true\n提示主配置已保存但刷新编辑器失败)", shape=ellipse, fillcolor="#C8E6C9", color="#1B5E20"];
+    abort_tmp [label="中止保存并清理 .tmp\n主配置文件未受影响", shape=ellipse, fillcolor="#FFEBEE", color="#C62828"];
+
+    start -> lower_doc -> encode_snap -> v1;
+    v1:e -> abort_tmp [style=dashed, label="失败"];
+    v2:e -> abort_tmp [style=dashed, label="失败"];
+    v3:e -> abort_tmp [style=dashed, label="失败"];
+    v4:e -> abort_tmp [style=dashed, label="失败"];
+    v5:e -> abort_tmp [style=dashed, label="失败"];
+    v5 -> commit_disk -> flag_commit -> sync_id -> commit_comp -> sync_text -> complete_save -> done;
+}

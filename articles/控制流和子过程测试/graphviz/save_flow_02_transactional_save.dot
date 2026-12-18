@@ -1,0 +1,79 @@
+digraph SaveFlowTransactionalSave {
+    graph [
+        label="子过程 2：原子事务保存全链路 (TransactionalConfigSaveService.Save)"
+        labelloc=t
+        fontsize=16
+        fontname="Microsoft YaHei"
+        rankdir=TB
+        splines=true
+        nodesep=0.60
+        ranksep=0.48
+        bgcolor="white"
+    ];
+    node [
+        fontname="Microsoft YaHei"
+        fontsize=10
+        shape=box
+        style="rounded,filled"
+        fillcolor="#F5F7FA"
+        color="#607D8B"
+        margin="0.14,0.08"
+    ];
+    edge [
+        fontname="Microsoft YaHei"
+        fontsize=9
+        color="#455A64"
+    ];
+
+    start [label="Save(filePath, config, context, requireNewFile, canvasTexts)", shape=ellipse, fillcolor="#E3F2FD", color="#1565C0"];
+
+    s1 [label="Stage: 输入检查\n• config == null 抛 ArgumentNullException\n• RuntimeJumpProjection.RejectOfflineScripts(config)"];
+    s2_cap [label="Stage: 克隆和校验\n• EditorSnapshotCodec.Capture(config, EditorState) + CanvasTexts\n• clone = Clone(config): CloneConfig + VerifyRoundTrip + RepairLegacyCompilationInputs\n• candidateContext = context?.Rebind(config, clone)\n• RemoveEmptyTasks(clone) (迁移文本并移除空任务)"];
+    s2_extreme [label="校验所有 ElementCompareExtreme\n(ValidateForSave / ValidateInputType / ValidateTaskPeriod)", shape=diamond, fillcolor="#FFF8E1", color="#F57F17"];
+    s2_linkdev [label="检查 YX_INPUT / YC_INPUT\n是否仍为未配置点位 (-1/-1/-1)?", shape=diamond, fillcolor="#FFF8E1", color="#F57F17"];
+    s2_new [label="NewElementSaveValidationService.Validate(clone, candidateContext)\n(SAVE_DATA / ALGO_INTEGRAL / DEBUG_PRINT 三态与配对校验)", shape=diamond, fillcolor="#FFF8E1", color="#F57F17"];
+
+    s3_compile [label="Stage: 编译\ncompilations = _compiler.CompileAll(clone.LogicTasks,\n  RequireBidirectionalConnectionRecords = true)", fillcolor="#EDE7F6", color="#4527A0"];
+    s3_ok [label="所有任务 compilations.All(c => c.Success)?", shape=diamond, fillcolor="#FFF8E1", color="#F57F17"];
+    s3_order [label="RealtimeStorageOrderValidator.Validate(...)\n检查同地址 SAVE_DATA 支配性与跨任务冲突 (SAVEORDER*)", shape=diamond, fillcolor="#FFF8E1", color="#F57F17"];
+
+    s4_apply [label="Stage: 应用编译计划\n• 逐任务 _applier.Apply(clone.LogicTasks[i], compilations[i].Plan)\n• NewElementSaveValidationService.VerifyAppliedPairOrder(clone, candidateContext)", fillcolor="#EDE7F6", color="#4527A0"];
+
+    s5_write [label="Stage: 写入临时投影\n• document = RuntimeJumpLowerer.LowerDocument(clone, plans)\n• document[\"EditorData\"] = codec.Encode(snapshot, SHA256(document), limits)\n• 检查 UTF-8 字节数 <= MaxMainDocumentBytes\n• 同目录创建 <name>.<guid>.tmp (FileMode.CreateNew) 并 stream.Flush(true)", fillcolor="#E1F5FE", color="#0277BD"];
+
+    s6_read [label="Stage: 临时投影回读校验\n• _beforeReadBack?.Invoke(temporaryFile)\n• 读取字节流并校验 expectedJson == readBack (Ordinal)\n• JObject.Load + EditorStatePersistenceService.VerifyEmbeddedDocument\n• verification = DeserializeRecoveryDocument(ExtractRuntimeDocument(actual))\n• VerifyRoundTrip(clone, verification) & 任务数一致\n• 逐任务 VerifyPortRoundTrip + HasReciprocalPorts + ExecutionSignature 一致\n• 所有 RuntimeProjection 任务执行 CompileRuntime 语义复核", fillcolor="#E1F5FE", color="#0277BD"];
+
+    s7_branch [label="Stage: 提交主文件\n判断目标提交方式", shape=diamond, fillcolor="#FFF8E1", color="#F57F17"];
+    s7_move [label="File.Move(temporaryFile, fullPath)\n(requireNewFile 或目标不存在)", fillcolor="#E8F5E9", color="#2E7D32"];
+    s7_replace [label="File.Replace(temporaryFile, fullPath, backup, true)\n尝试 File.Delete(backup)\n(备份删除失败仅记 PostCommitWarning；\nPlatformNotSupportedException 转 IOException 中止)", fillcolor="#E8F5E9", color="#2E7D32"];
+
+    ret_ok [label="返回 ConfigSaveResult\n(Success=true, SavedConfig=clone, CommittedMainBytes)\nfinally: 若 .tmp 仍存在则尽力删除", shape=ellipse, fillcolor="#C8E6C9", color="#1B5E20"];
+    ret_fail [label="返回 ConfigSaveResult (Success=false)\n记录 ErrorMessage / Diagnostics / FailureStage / Exception\nfinally: 删除本事务创建的 .tmp，目标文件保持不变", shape=ellipse, fillcolor="#FFEBEE", color="#C62828"];
+
+    start -> s1 -> s2_cap -> s2_extreme;
+    s2_extreme -> ret_fail [label="有错误"];
+    s2_extreme -> s2_linkdev [label="通过"];
+    s2_linkdev -> ret_fail [label="存在未配置点位"];
+    s2_linkdev -> s2_new [label="通过"];
+    s2_new -> ret_fail [label="CanSave == false"];
+    s2_new -> s3_compile [label="CanSave == true"];
+
+    s3_compile -> s3_ok;
+    s3_ok -> ret_fail [label="任一任务失败"];
+    s3_ok -> s3_order [label="全部成功"];
+    s3_order -> ret_fail [label="存在 SAVEORDER 错误"];
+    s3_order -> s4_apply [label="通过"];
+
+    s4_apply -> s5_write -> s6_read -> s7_branch;
+    s7_branch -> s7_move [label="requireNewFile\n或 !File.Exists"];
+    s7_branch -> s7_replace [label="File.Exists\n&& !requireNewFile"];
+    s7_move -> ret_ok;
+    s7_replace -> ret_ok;
+
+    s1:e -> ret_fail:e [style=dashed, label="异常"];
+    s4_apply:e -> ret_fail:e [style=dashed, label="异常"];
+    s5_write:e -> ret_fail:e [style=dashed, label="异常"];
+    s6_read:e -> ret_fail:e [style=dashed, label="校验/异常"];
+    s7_move -> ret_fail [style=dashed, label="异常"];
+    s7_replace -> ret_fail [style=dashed, label="异常"];
+}
