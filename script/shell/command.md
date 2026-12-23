@@ -1462,3 +1462,9 @@ foreach ($family in @('IPv4', 'IPv6')) {
     }
 }
 ```
+
+## `Windows`开始菜单备份文件
+
+```powershell
+%LOCALAPPDATA%\Packages\Microsoft.Windows.StartMenuExperienceHost_cw5n1h2txyewy\LocalState\start2.bin
+```
